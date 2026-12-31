@@ -41,8 +41,8 @@ jobs:
           cp "$TARGET" /tmp/orc_exec.rs.orig
           curl -fSL "https://raw.githubusercontent.com/apache/auron/47072deb41c7a4a86e781c79dcc3c4bac4e1d040/${TARGET}" -o "$TARGET"
           echo "=== Diff stats vs stock v9.0.0 ==="
-          diff -u /tmp/orc_exec.rs.orig "$TARGET" | grep -E '^\+[^+]' | wc -l | xargs -I{} echo "Added lines: {}"
-          diff -u /tmp/orc_exec.rs.orig "$TARGET" | grep -E '^-[^-]' | wc -l | xargs -I{} echo "Deleted lines: {}"
+          (diff -u /tmp/orc_exec.rs.orig "$TARGET" || true) | grep -E '^\+[^+]' | wc -l | xargs -I{} echo "Added lines: {}"
+          (diff -u /tmp/orc_exec.rs.orig "$TARGET" || true) | grep -E '^-[^-]' | wc -l | xargs -I{} echo "Deleted lines: {}"
           rm -f /tmp/orc_exec.rs.orig
 
       - name: Ensure host cache dirs exist for Docker mount

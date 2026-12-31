@@ -188,12 +188,13 @@ jobs:
       - name: Create or update GitHub Release v9.0.0-centos7
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          if gh release view v9.0.0-centos7 >/dev/null 2>&1; then
-            gh release upload v9.0.0-centos7 dist/* --clobber
+          if gh release view v9.0.0-centos7 -R "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload v9.0.0-centos7 -R "$GH_REPO" dist/* --clobber
           else
-            gh release create v9.0.0-centos7 dist/* \
+            gh release create v9.0.0-centos7 -R "$GH_REPO" dist/* \
               --title "Apache Auron 9.0.0 (CentOS 7 glibc 2.17, Spark 3.5 / Scala 2.12 / JDK 8)" \
               --notes "Built from official ASF apache-auron-9.0.0-source.tgz using dev/docker-build/centos7. Includes both stock v9.0.0 and v9.0.0 + PR #2725 (fix incorrect ORC predicate pruning)."
           fi

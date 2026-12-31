@@ -1,0 +1,199 @@
+name: Build Apache Auron 9.0.0 (CentOS 7 glibc 2.17, Spark 3.5 / Scala 2.12 / JDK 8)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-auron-900-pr2725-spark35:
+    name: Build Auron 9.0.0 + PR#2725 (spark-3.5, scala 2.12, jdk 8, centos7)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Free disk space on runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+      - name: Download & verify official ASF v9.0.0 source tarball
+        run: |
+          set -euo pipefail
+          curl -fSL "https://downloads.apache.org/auron/auron-9.0.0/apache-auron-9.0.0-source.tgz" -o auron-src.tgz
+          curl -fSL "https://downloads.apache.org/auron/auron-9.0.0/apache-auron-9.0.0-source.tgz.sha512" -o auron-src.tgz.sha512
+          expected=$(awk '{print $1}' auron-src.tgz.sha512)
+          actual=$(sha512sum auron-src.tgz | awk '{print $1}')
+          echo "Expected SHA512: $expected"
+          echo "Actual   SHA512: $actual"
+          test "$expected" = "$actual"
+          mkdir -p src
+          tar -xzf auron-src.tgz -C src --strip-components=1
+          ls -la src
+
+      - name: Apply PR #2725 (Fix incorrect ORC predicate pruning)
+        working-directory: src
+        run: |
+          set -euo pipefail
+          TARGET="native-engine/datafusion-ext-plans/src/orc_exec.rs"
+          cp "$TARGET" /tmp/orc_exec.rs.orig
+          curl -fSL "https://raw.githubusercontent.com/apache/auron/47072deb41c7a4a86e781c79dcc3c4bac4e1d040/${TARGET}" -o "$TARGET"
+          echo "=== Diff stats vs stock v9.0.0 ==="
+          diff -u /tmp/orc_exec.rs.orig "$TARGET" | grep -E '^\+[^+]' | wc -l | xargs -I{} echo "Added lines: {}"
+          diff -u /tmp/orc_exec.rs.orig "$TARGET" | grep -E '^-[^-]' | wc -l | xargs -I{} echo "Deleted lines: {}"
+          rm -f /tmp/orc_exec.rs.orig
+
+      - name: Ensure host cache dirs exist for Docker mount
+        run: |
+          mkdir -p ~/.m2 ~/.sbt ~/.cargo/git ~/.cargo/registry src/target-docker
+
+      - name: Build Auron fat JAR via official centos7 Docker image
+        working-directory: src
+        env:
+          AURON_JAVA_VERSION: "8"
+        run: |
+          set -euo pipefail
+          chmod +x ./auron-build.sh
+          ./auron-build.sh \
+            --docker true \
+            --image centos7 \
+            --clean false \
+            --skiptests true \
+            --release \
+            --sparkver 3.5 \
+            --scalaver 2.12
+          ls -lh target-docker/
+
+      - name: Verify built JAR contents & GLIBC version requirement
+        working-directory: src
+        run: |
+          set -euo pipefail
+          RAW_JAR=$(ls target-docker/auron-spark-3.5_2.12-release-*.jar target-docker/auron-spark-3.5_2.12-*.jar 2>/dev/null | head -n 1)
+          echo "Found JAR: $RAW_JAR"
+          DEST="auron-spark-3.5_2.12-9.0.0-pr2725-centos7.jar"
+          cp "$RAW_JAR" "../$DEST"
+          ls -lh "../$DEST"
+          unzip -l "../$DEST" | grep -E 'libauron|AuronSparkSessionExtension|AuronShuffleManager' | head -n 20
+          mkdir -p /tmp/verify_so
+          unzip -o "../$DEST" '*libauron*.so' -d /tmp/verify_so
+          SO=$(find /tmp/verify_so -name '*libauron*.so' | head -n 1)
+          echo "Checking GLIBC versions in $SO:"
+          MAX_GLIBC=$(objdump -T "$SO" | grep -oE 'GLIBC_[0-9]+\.[0-9]+(\.[0-9]+)?' | sort -Vu | tail -n 1)
+          objdump -T "$SO" | grep -oE 'GLIBC_[0-9]+\.[0-9]+(\.[0-9]+)?' | sort -Vu | tail -n 10
+          echo "Max GLIBC symbol: $MAX_GLIBC"
+          sha256sum "../$DEST" > "../${DEST}.sha256"
+          cat "../${DEST}.sha256"
+
+      - name: Upload PR#2725 JAR artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: auron-9.0.0-pr2725-centos7
+          path: |
+            auron-spark-3.5_2.12-9.0.0-pr2725-centos7.jar
+            auron-spark-3.5_2.12-9.0.0-pr2725-centos7.jar.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  build-auron-900-stock-spark35:
+    name: Build Auron 9.0.0 Stock (spark-3.5, scala 2.12, jdk 8, centos7)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Free disk space on runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+      - name: Download & verify official ASF v9.0.0 source tarball
+        run: |
+          set -euo pipefail
+          curl -fSL "https://downloads.apache.org/auron/auron-9.0.0/apache-auron-9.0.0-source.tgz" -o auron-src.tgz
+          curl -fSL "https://downloads.apache.org/auron/auron-9.0.0/apache-auron-9.0.0-source.tgz.sha512" -o auron-src.tgz.sha512
+          expected=$(awk '{print $1}' auron-src.tgz.sha512)
+          actual=$(sha512sum auron-src.tgz | awk '{print $1}')
+          echo "Expected SHA512: $expected"
+          echo "Actual   SHA512: $actual"
+          test "$expected" = "$actual"
+          mkdir -p src
+          tar -xzf auron-src.tgz -C src --strip-components=1
+          ls -la src
+
+      - name: Ensure host cache dirs exist for Docker mount
+        run: |
+          mkdir -p ~/.m2 ~/.sbt ~/.cargo/git ~/.cargo/registry src/target-docker
+
+      - name: Build Auron fat JAR via official centos7 Docker image
+        working-directory: src
+        env:
+          AURON_JAVA_VERSION: "8"
+        run: |
+          set -euo pipefail
+          chmod +x ./auron-build.sh
+          ./auron-build.sh \
+            --docker true \
+            --image centos7 \
+            --clean false \
+            --skiptests true \
+            --release \
+            --sparkver 3.5 \
+            --scalaver 2.12
+          ls -lh target-docker/
+
+      - name: Verify built JAR contents & GLIBC version requirement
+        working-directory: src
+        run: |
+          set -euo pipefail
+          RAW_JAR=$(ls target-docker/auron-spark-3.5_2.12-release-*.jar target-docker/auron-spark-3.5_2.12-*.jar 2>/dev/null | head -n 1)
+          echo "Found JAR: $RAW_JAR"
+          DEST="auron-spark-3.5_2.12-9.0.0-stock-centos7.jar"
+          cp "$RAW_JAR" "../$DEST"
+          ls -lh "../$DEST"
+          unzip -l "../$DEST" | grep -E 'libauron|AuronSparkSessionExtension|AuronShuffleManager' | head -n 20
+          mkdir -p /tmp/verify_so
+          unzip -o "../$DEST" '*libauron*.so' -d /tmp/verify_so
+          SO=$(find /tmp/verify_so -name '*libauron*.so' | head -n 1)
+          echo "Checking GLIBC versions in $SO:"
+          MAX_GLIBC=$(objdump -T "$SO" | grep -oE 'GLIBC_[0-9]+\.[0-9]+(\.[0-9]+)?' | sort -Vu | tail -n 1)
+          objdump -T "$SO" | grep -oE 'GLIBC_[0-9]+\.[0-9]+(\.[0-9]+)?' | sort -Vu | tail -n 10
+          echo "Max GLIBC symbol: $MAX_GLIBC"
+          sha256sum "../$DEST" > "../${DEST}.sha256"
+          cat "../${DEST}.sha256"
+
+      - name: Upload Stock JAR artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: auron-9.0.0-stock-centos7
+          path: |
+            auron-spark-3.5_2.12-9.0.0-stock-centos7.jar
+            auron-spark-3.5_2.12-9.0.0-stock-centos7.jar.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  publish-release:
+    name: Publish v9.0.0-centos7 Release
+    needs: [build-auron-900-pr2725-spark35, build-auron-900-stock-spark35]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: List dist files
+        run: ls -lh dist/
+
+      - name: Create or update GitHub Release v9.0.0-centos7
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view v9.0.0-centos7 >/dev/null 2>&1; then
+            gh release upload v9.0.0-centos7 dist/* --clobber
+          else
+            gh release create v9.0.0-centos7 dist/* \
+              --title "Apache Auron 9.0.0 (CentOS 7 glibc 2.17, Spark 3.5 / Scala 2.12 / JDK 8)" \
+              --notes "Built from official ASF apache-auron-9.0.0-source.tgz using dev/docker-build/centos7. Includes both stock v9.0.0 and v9.0.0 + PR #2725 (fix incorrect ORC predicate pruning)."
+          fi
